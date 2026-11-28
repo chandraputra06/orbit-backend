@@ -21,3 +21,10 @@ class CustomerRFM(Base):
     recency: Mapped[int] = mapped_column(Integer)
     frequency: Mapped[int] = mapped_column(Integer)
     monetary: Mapped[float] = mapped_column(Float)
+
+
+class SegmentResult(Base):
+    __tablename__ = "segment_results"
+    analysis_id: Mapped[str] = mapped_column(ForeignKey("analyses.id", ondelete="CASCADE"), primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    result: Mapped[dict] = mapped_column(JSON)
