@@ -1,5 +1,8 @@
+from collections import Counter
+from typing import Annotated
+
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -41,15 +44,46 @@ def run(analysis_id: str, options: RunOptions = RunOptions(), db: Session = Depe
     return {"analysis_id": analysis_id, "status": "completed", "total_customers": len(items)}
 
 
+SORT_KEYS = ("customer_id", "loyalty_score", "segment_degree", "recency", "frequency", "monetary")
+
+
+def _share(values, labels):
+    counts = Counter(values)
+    total = len(values) or 1
+    return [{"name": label, "customers": counts.get(label, 0),
+             "pct": round(100 * counts.get(label, 0) / total, 2)} for label in labels]
+
+
 @router.get("/{analysis_id}/segments")
-def segments(analysis_id: str, db: Session = Depends(get_db)):
+def segments(analysis_id: str, db: Session = Depends(get_db),
+             limit: Annotated[int | None, Query(ge=1, le=5000, description="Kosong = semua")] = None,
+             offset: Annotated[int, Query(ge=0)] = 0,
+             segment: Annotated[str | None, Query(description="Filter segmen, mis. High Value")] = None,
+             level: Annotated[str | None, Query(description="Filter level loyalitas, mis. Tinggi")] = None,
+             search: Annotated[str | None, Query(description="Cari sebagian customer_id")] = None,
+             sort: Annotated[str, Query(description="Kolom urut; awali '-' untuk menurun. "
+                                                    "Pilihan: " + ", ".join(SORT_KEYS))] = "customer_id"):
     model = require_analysis(analysis_id, db).summary.get("fuzzy")
     if model is None:
         return {"status": "not_run", "message": "Analisis fuzzy belum dijalankan.", "items": []}
+    key = sort.removeprefix("-")
+    if key not in SORT_KEYS:
+        raise HTTPException(422, f"sort tidak dikenal: {sort}. Pilihan: {', '.join(SORT_KEYS)}")
+
     rows = db.scalars(select(SegmentResult).where(SegmentResult.analysis_id == analysis_id)
                       .order_by(SegmentResult.customer_id))
-    return {"status": "completed", "items": [dict(customer_id=r.customer_id, **r.result) for r in rows],
-            "names": model["names"], "centers": model["centers"], "metrics": model["metrics"]}
+    all_items = [dict(customer_id=r.customer_id, **r.result) for r in rows]
+    items = [i for i in all_items
+             if (segment is None or i["segment"] == segment)
+             and (level is None or i["level"] == level)
+             and (search is None or search in i["customer_id"])]
+    items.sort(key=lambda i: i[key], reverse=sort.startswith("-"))
+    page = items[offset:offset + limit] if limit is not None else items[offset:]
+
+    return {"status": "completed", "total": len(items), "limit": limit, "offset": offset,
+            "summary": {"segments": _share([i["segment"] for i in all_items], model["names"]),
+                        "levels": _share([i["level"] for i in all_items], LEVELS)},
+            "items": page, "names": model["names"], "centers": model["centers"], "metrics": model["metrics"]}
 
 
 @router.get("/{analysis_id}/membership-functions", response_model=MembershipFunctions)
