@@ -1,8 +1,22 @@
 # ORBIT Backend
 
+## Acuan tim untuk proyek final Sains Data
+
+ORBIT adalah proyek kelompok dengan dua luaran yang saling mendukung: aplikasi web yang dapat digunakan dan draf artikel IEEE conference A4 (.docx dan .pdf). RTM proyek final mengatur luaran, evaluasi, deployment, dan bukti kontribusi. PRD serta dokumen arsitektur ORBIT menjadi acuan metode. Notebook CIB berbasis kuartil/IQR dapat dipakai sebagai eksperimen pembanding.
+
+Untuk fitur fuzzy, gunakan RFM pelanggan, transformasi log1p dan standardisasi. FCM dengan tiga pusat mengalibrasi fungsi keanggotaan R/F/M dalam satuan asli. Secara terpisah, FCM dengan empat cluster secara default menentukan segmen bisnis. Mamdani menghasilkan skor loyalitas melalui 27 aturan min–max dan centroid, dengan batas lima level pada 20, 40, 60, dan 80.
+
+| Urutan kerja | Bukti selesai |
+|---|---|
+| Backend dan model | Detail pelanggan menyajikan RFM, keanggotaan cluster, derajat keanggotaan input, aturan aktif dan kekuatannya, skor, level serta rekomendasi untuk model analisis yang sama. |
+| Frontend | Dari unggahan transaksi, analis dapat menjalankan model, melihat evaluasi dan membuka detail pelanggan berdasarkan analysis_id dan customer_id. Uji kondisi sebelum model dijalankan, selama pemrosesan, setelah berhasil, dan ketika data tidak cukup. |
+| Eksperimen | Catat versi kode, dataset, pembersihan, tanggal acuan, seed, parameter, pusat dan aturan. Bandingkan kalibrasi FCM dengan kuartil/IQR memakai RFM, aturan, centroid, serta batas level yang sama. Simpan metrik dan contoh pelanggan yang berubah level. |
+| Verifikasi aplikasi | Uji lewat browser, FastAPI dan PostgreSQL pada lingkungan deployment. Cocokkan skor UI, API dan skrip dengan ID yang sama. Catat hasil pengujian dan cek fitur lain yang dijanjikan dalam laporan progres. |
+| Bahan artikel dan demo | Tim menyiapkan analisis gap minimal 10 artikel, metode dan persamaan, tabel eksperimen, interpretasi, bukti deployment, serta kontribusi masing-masing anggota. Penulisan naskah mengikuti ketentuan etika RTM. |
+
 **ORBIT (Online Retail Behavior & Insight Tracker)** adalah backend REST API untuk mengolah data transaksi retail, menghitung *Recency, Frequency, Monetary* (RFM), dan menyediakan data yang akan ditampilkan oleh dashboard frontend.
 
-Backend menggunakan **Python, FastAPI, Pandas, SQLAlchemy, dan PostgreSQL**. Modul **Fuzzy Mamdani** untuk segmentasi pelanggan masih dalam pengembangan: fungsi keanggotaan dan *rule base* belum ditetapkan.
+Backend menggunakan **Python, FastAPI, Pandas, SQLAlchemy, dan PostgreSQL**. FCM mengelompokkan pelanggan berdasarkan RFM. Tiga pusat FCM dalam satuan asli membentuk fungsi keanggotaan input Mamdani. Sebanyak 27 aturan menghasilkan skor loyalitas 0–100 dan lima level.
 
 > **Status:** aplikasi FastAPI dan Swagger UI sudah berhasil dijalankan secara lokal. Pengujian upload dataset Online Retail dan integrasi frontend masih perlu dilakukan.
 
@@ -13,7 +27,7 @@ Backend menggunakan **Python, FastAPI, Pandas, SQLAlchemy, dan PostgreSQL**. Mod
 | REST API | FastAPI + Uvicorn |
 | Data processing | Pandas + NumPy |
 | Baca Excel | OpenPyXL |
-| Fuzzy inference (rencana) | Scikit-fuzzy |
+| FCM dan inferensi Mamdani batch | NumPy |
 | Database | PostgreSQL 16 |
 | ORM | SQLAlchemy |
 | Konfigurasi | Pydantic Settings (`.env`) |
@@ -243,12 +257,36 @@ curl http://127.0.0.1:8000/api/v1/analyses/ANALYSIS_ID/dashboard
 | GET | `/api/v1/analyses/{analysis_id}/overview` | Ringkasan data dan cleaning |
 | GET | `/api/v1/analyses/{analysis_id}/rfm?limit=100&offset=0` | Data RFM per pelanggan, dengan pagination |
 | GET | `/api/v1/analyses/{analysis_id}/customers/{customer_id}` | Detail RFM pelanggan |
-| GET | `/api/v1/analyses/{analysis_id}/segments` | Belum dikonfigurasi (Fuzzy Mamdani) |
-| GET | `/api/v1/analyses/{analysis_id}/insights` | Belum dikonfigurasi (rekomendasi) |
+| POST | `/api/v1/analyses/{analysis_id}/run` | Latih model dan simpan hasil. Body opsional `{"fcm":{"c":4,"m":2,"seed":42},"mf_clusters":3}` |
+| GET | `/api/v1/analyses/{analysis_id}/segments` | Keanggotaan FCM, pusat cluster, skor, level dan segmen |
+| GET | `/api/v1/analyses/{analysis_id}/membership-functions` | Pusat kalibrasi dan puncak fungsi per variabel |
+| GET | `/api/v1/analyses/{analysis_id}/rules` | 27 aturan, jumlah pelanggan aktif dan aktivasi maksimum |
+| GET | `/api/v1/analyses/{analysis_id}/evaluation` | Validitas cluster, korelasi, cakupan dan sensitivitas skor |
+| POST | `/api/v1/analyses/{analysis_id}/predict` | Prediksi dengan model tersimpan. Body `{"recency":10,"frequency":3,"monetary":250}` |
+| GET | `/api/v1/analyses/{analysis_id}/insights` | Rekomendasi dan jumlah pelanggan per segmen/tindakan |
 
 Untuk struktur response aktual, lihat Swagger UI di `/docs`.
 
 ## 8. Integrasi frontend
+
+Di frontend Vite, atur `VITE_API_BASE=http://localhost:8000/api/v1` dan mulai ulang dev server setelah mengubah berkas env. Atur `CORS_ORIGINS` di backend sesuai origin frontend, misalnya `http://localhost:5173`.
+
+```js
+async function analysisApi(id, path, options) {
+  const base = import.meta.env.VITE_API_BASE ?? "http://localhost:8000/api/v1";
+  const response = await fetch(`${base}/analyses/${encodeURIComponent(id)}/${path}`, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(JSON.stringify(data.detail));
+  return data;
+}
+
+// analysisId berasal dari respons unggah. Jalankan dari tombol "Jalankan model".
+await analysisApi(analysisId, "run", { method: "POST" });
+const functions = await analysisApi(analysisId, "membership-functions");
+const customer = await analysisApi(analysisId, `customers/${encodeURIComponent(customerId)}`);
+```
+
+Halaman model dapat menggambar `curves.recency`, `curves.frequency`, dan `curves.monetary` sebagai garis linear antar titik x. Di luar titik pertama dan terakhir, perpanjang nilai ujung secara mendatar. `config` berisi parameter run dan batas level. Detail pelanggan serta prediksi mengembalikan `explanation.input_memberships`, `explanation.active_rules` (urutan aktivasi terbesar, id sama dengan endpoint rules), dan `explanation.cluster_memberships`. Daftar segmen tetap ringkas. Sebelum run, detail pelanggan mengembalikan `segment: null` dan `note`, sedangkan endpoint fungsi keanggotaan mengembalikan HTTP 409.
 
 Backend development secara default tersedia pada:
 
@@ -287,7 +325,7 @@ Catatan:
 python -m pytest -q
 ```
 
-Test yang disiapkan mencakup preprocessing, RFM, perhitungan dashboard, dan placeholder/status fuzzy. Test unit **tidak menggantikan** pengujian upload end-to-end menggunakan PostgreSQL dan dataset asli.
+Test yang disiapkan mencakup preprocessing, RFM, perhitungan dashboard, dan kalibrasi, aturan, centroid, prediksi dan hasil fuzzy tersimpan. Test unit **tidak menggantikan** pengujian upload end-to-end menggunakan PostgreSQL dan dataset asli.
 
 ## 10. Struktur folder
 
@@ -356,13 +394,13 @@ Pastikan berada di root repository, virtual environment aktif, dan dependencies 
 - [x] Endpoint health check
 - [x] Endpoint upload, cleaning, RFM, dan ringkasan dashboard dalam starter
 - [ ] Validasi end-to-end upload dataset asli dan hasil RFM
-- [ ] Implementasi Fuzzy Mamdani (*membership functions*, aturan, inferensi, defuzzifikasi)
-- [ ] Customer segmentation dan recommendation engine
+- [x] Implementasi Fuzzy Mamdani (*membership functions*, aturan, inferensi, defuzzifikasi)
+- [x] Customer segmentation dan recommendation engine
 - [ ] Autentikasi dan otorisasi pengguna
 - [ ] Integrasi penuh dengan frontend
 - [ ] Migrasi database (Alembic), background jobs, dan pengamanan production
 
-> **Penting:** login/register dan Fuzzy Mamdani belum siap. Backend ini ditujukan untuk **pengembangan lokal**, bukan deployment publik tanpa autentikasi dan pengamanan tambahan.
+> **Penting:** login/register belum siap. Backend ini ditujukan untuk **pengembangan lokal**, bukan deployment publik tanpa autentikasi dan pengamanan tambahan.
 
 ## 13. Kolaborasi GitHub
 

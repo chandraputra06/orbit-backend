@@ -2,7 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.db.database import get_db
-from app.db.models import CustomerRFM
+from app.db.models import Analysis, CustomerRFM, SegmentResult
+from app.schemas.fuzzy import FittedCustomer, PendingCustomer
+from app.services.fuzzy_mamdani import explain
 from app.db.repositories.analyses import require_analysis
 
 router = APIRouter(prefix="/analyses")
@@ -18,13 +20,20 @@ def list_rfm(analysis_id: str, limit: int = Query(100, ge=1, le=500),
             "items": [{"customer_id": r.customer_id, "recency": r.recency,
                        "frequency": r.frequency, "monetary": round(r.monetary, 2)} for r in rows]}
 
-@router.get("/{analysis_id}/customers/{customer_id}")
+@router.get("/{analysis_id}/customers/{customer_id}", response_model=FittedCustomer | PendingCustomer)
 def customer_detail(analysis_id: str, customer_id: str, db: Session = Depends(get_db)):
     require_analysis(analysis_id, db)
     record = db.scalar(select(CustomerRFM).where(CustomerRFM.analysis_id == analysis_id,
                                                   CustomerRFM.customer_id == customer_id))
     if record is None:
         raise HTTPException(status_code=404, detail="Customer tidak ditemukan")
+    fitted = db.execute(select(SegmentResult.result, Analysis.summary)
+                        .join(Analysis, Analysis.id == SegmentResult.analysis_id)
+                        .where(SegmentResult.analysis_id == analysis_id,
+                               SegmentResult.customer_id == customer_id)).first()
+    if fitted is not None:
+        result, summary = fitted
+        return {"customer_id": customer_id, **result, "explanation": explain(result, summary["fuzzy"])}
     return {"customer_id": record.customer_id, "recency": record.recency,
             "frequency": record.frequency, "monetary": round(record.monetary, 2),
-            "segment": None, "note": "Fuzzy Mamdani belum dikonfigurasi"}
+            "segment": None, "note": "Analisis fuzzy belum dijalankan"}
