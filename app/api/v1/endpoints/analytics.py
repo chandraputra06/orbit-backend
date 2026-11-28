@@ -31,6 +31,12 @@ def get_eda(
 
     eda = analysis.summary.get("eda")
 
+    if analysis.summary.get("source") == "rfm_import":
+        raise HTTPException(
+            status_code=409,
+            detail="EDA transaksi tidak tersedia untuk data RFM hasil impor."
+        )
+
     if eda is None:
         raise HTTPException(
             status_code=409,

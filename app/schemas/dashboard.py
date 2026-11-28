@@ -11,6 +11,6 @@ class DashboardSummary(BaseModel):
     average_order_value: float
     repeat_purchase_rate: float
     average_recency: float
-    date_start: str
-    date_end: str
+    date_start: str | None = None      # None untuk data RFM hasil impor
+    date_end: str | None = None
     monthly_sales: list[MonthlySales]
