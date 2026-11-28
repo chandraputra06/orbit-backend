@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from app.api.v1.endpoints import (health, auth, users, upload, dashboard,
-                                  analytics, fuzzy, customers, insights)
+                                  analytics, fuzzy, customers, insights, export)
 from app.core.security import ANALYSIS_ROLES, require_role
 
 api_router = APIRouter()
@@ -20,3 +20,4 @@ api_router.include_router(analytics.router, tags=["Analyses"], dependencies=anal
 api_router.include_router(fuzzy.router, tags=["Fuzzy Mamdani"], dependencies=analysis_access)
 api_router.include_router(customers.router, tags=["Customers"], dependencies=analysis_access)
 api_router.include_router(insights.router, tags=["Insights"], dependencies=analysis_access)
+api_router.include_router(export.router, tags=["Export"], dependencies=analysis_access)

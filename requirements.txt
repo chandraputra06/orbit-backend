@@ -4,6 +4,7 @@ python-multipart>=0.0.9
 pandas>=2.2,<3
 numpy>=1.26,<3
 openpyxl>=3.1,<4
+reportlab>=4,<6
 scikit-fuzzy>=0.5,<1
 SQLAlchemy>=2.0,<3
 psycopg[binary]>=3.2,<4
