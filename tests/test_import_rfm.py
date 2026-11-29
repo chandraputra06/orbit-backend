@@ -19,7 +19,8 @@ def test_import_rfm_then_run_and_dashboard(client, analyst_headers):
     dash = client.get(f"/api/v1/analyses/{aid}/dashboard", headers=analyst_headers)
     assert dash.status_code == 200 and dash.json()["date_start"] is None
     assert client.get(f"/api/v1/analyses/{aid}/overview", headers=analyst_headers).status_code == 200
-    assert client.get(f"/api/v1/analyses/{aid}/eda", headers=analyst_headers).status_code == 409
+    eda = client.get(f"/api/v1/analyses/{aid}/eda", headers=analyst_headers)
+    assert eda.status_code == 200 and eda.json()["top_products_by_quantity"] == []   # EDA RFM tetap tersedia
 
     assert client.post(f"/api/v1/analyses/{aid}/run", headers=analyst_headers).status_code == 200
     seg = client.get(f"/api/v1/analyses/{aid}/segments", headers=analyst_headers).json()

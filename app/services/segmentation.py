@@ -26,6 +26,18 @@ def apply_model(values, model):
     return items, levels, fires
 
 
+def validity_sweep(x, values, c, fitted, m, seed, c_values=range(2, 7)):
+    """Metrik validitas untuk beberapa jumlah cluster — dasar pemilihan c."""
+    distinct = len(np.unique(values, axis=0))
+    rows = []
+    for k in c_values:
+        if k >= len(values) or k > distinct:
+            continue
+        model_k = fitted if k == c else FuzzyCMeans(k, m=m, seed=seed).fit(x)
+        rows.append({"c": k, **evaluate(x, model_k)})
+    return rows
+
+
 def train(values, c=4, m=2., seed=42):
     values = np.asarray(values, dtype=float)
     if not np.isfinite(values).all() or (values < 0).any():
@@ -61,5 +73,8 @@ def train(values, c=4, m=2., seed=42):
         _, changed_levels, _ = infer(values, shifted)
         sensitivity[str(factor)] = float(np.mean(changed_levels != levels))
     metrics["fraction_changed_level"] = sensitivity
+    metrics.update(iterations=int(clusters.n_iter_), converged=bool(clusters.converged_),
+                   objective_history=[round(float(j), 4) for j in clusters.history_J_],
+                   sweep=validity_sweep(x, values, c, clusters, m, seed))
     model.update(metrics=metrics, rules=describe_rules(fires))
     return model, items

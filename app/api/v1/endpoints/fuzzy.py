@@ -2,7 +2,7 @@ from collections import Counter
 from typing import Annotated
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,9 @@ from app.db.repositories.analyses import require_analysis
 from app.schemas.fuzzy import MembershipFunctions, PredictionInput, PredictionResult, RunOptions
 from app.services.fuzzy_mamdani import LEVELS, CUTPOINTS, explain
 from app.services.membership import FEATURES, TERMS, degrees
+from app.services.rfm_import import normalize_rfm
 from app.services.segmentation import apply_model, train
+from app.utils.file_handler import read_upload
 
 router = APIRouter(prefix="/analyses")
 
@@ -116,3 +118,22 @@ def predict(analysis_id: str, data: PredictionInput, db: Session = Depends(get_d
     values = np.array([[data.recency, data.frequency, data.monetary]], dtype=float)
     items, _, _ = apply_model(values, model)
     return {**items[0], "explanation": explain(items[0], model)}
+
+
+MAX_BATCH_ROWS = 10_000
+
+
+@router.post("/{analysis_id}/predict-batch")
+def predict_batch(analysis_id: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Prediksi banyak pelanggan sekaligus dari CSV/XLSX berkolom customer_id, recency, frequency, monetary."""
+    model = fitted(analysis_id, db)
+    raw = read_upload(file)
+    try:
+        rfm, report = normalize_rfm(raw)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if len(rfm) > MAX_BATCH_ROWS:
+        raise HTTPException(422, f"Maksimal {MAX_BATCH_ROWS:,} baris per batch".replace(",", "."))
+    items, _, _ = apply_model(rfm[list(FEATURES)].to_numpy(dtype=float), model)
+    return {"total": len(items), "report": report, "names": model["names"],
+            "items": [{"customer_id": cid, **item} for cid, item in zip(rfm["customer_id"], items)]}

@@ -4,7 +4,8 @@ import pandas as pd
 
 REQUIRED_COLUMNS = {"InvoiceNo", "InvoiceDate", "CustomerID", "Quantity", "UnitPrice"}
 
-def clean_transactions(raw: pd.DataFrame) -> pd.DataFrame:
+def clean_transactions_with_report(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Bersihkan transaksi dan catat jumlah baris yang dibuang di setiap langkah."""
     missing = REQUIRED_COLUMNS - set(raw.columns)
     if missing:
         raise ValueError(f"Kolom wajib tidak ditemukan: {', '.join(sorted(missing))}")
@@ -12,13 +13,33 @@ def clean_transactions(raw: pd.DataFrame) -> pd.DataFrame:
     df["InvoiceDate"] = pd.to_datetime(df["InvoiceDate"], errors="coerce")
     df["Quantity"] = pd.to_numeric(df["Quantity"], errors="coerce")
     df["UnitPrice"] = pd.to_numeric(df["UnitPrice"], errors="coerce")
+    report = {"raw_rows": int(len(df))}
+
+    before = len(df)
     df = df.dropna(subset=["CustomerID", "InvoiceNo", "InvoiceDate", "Quantity", "UnitPrice"])
+    report["missing_values"] = before - len(df)          # CustomerID kosong / tanggal & angka tidak valid
+
+    before = len(df)
     df = df[~df["InvoiceNo"].astype(str).str.upper().str.startswith("C")]
-    df = df[(df["Quantity"] > 0) & (df["UnitPrice"] > 0)].drop_duplicates().copy()
+    report["cancellations"] = before - len(df)           # invoice pembatalan berawalan "C"
+
+    before = len(df)
+    df = df[(df["Quantity"] > 0) & (df["UnitPrice"] > 0)]
+    report["non_positive"] = before - len(df)            # Quantity atau UnitPrice <= 0
+
+    before = len(df)
+    df = df.drop_duplicates().copy()
+    report["duplicates"] = before - len(df)
+
     if df.empty:
         raise ValueError("Tidak ada transaksi valid setelah cleaning")
     df["TotalAmount"] = df["Quantity"] * df["UnitPrice"]
-    return df
+    report["clean_rows"] = int(len(df))
+    return df, report
+
+
+def clean_transactions(raw: pd.DataFrame) -> pd.DataFrame:
+    return clean_transactions_with_report(raw)[0]
 
 
 @dataclass
