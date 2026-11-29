@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from app.core.config import settings
 from app.db.database import Base, SessionLocal, engine
 from app.db.repositories.users import ensure_first_admin
@@ -20,8 +21,10 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(title="ORBIT Backend API", version="0.2.0", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1024)   # respons JSON besar (segments) dikompres
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
-                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+                   expose_headers=["Content-Disposition"])   # agar FE bisa membaca nama file ekspor
 app.include_router(api_router, prefix="/api/v1")
 # Pertahankan URL health lama untuk pengecekan kompatibilitas starter.
 @app.get("/health", tags=["Health"])

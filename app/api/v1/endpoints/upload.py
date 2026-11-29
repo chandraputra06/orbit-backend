@@ -1,30 +1,17 @@
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
-from app.core.config import settings
 from app.db.database import get_db
 from app.db.models import Analysis, CustomerRFM
 from app.schemas.analysis import AnalysisCreated
-from app.utils.file_handler import read_dataset
-from app.services.preprocessing import clean_transactions
+from app.utils.file_handler import read_upload
+from app.services.preprocessing import clean_transactions_with_report
 from app.services.rfm import calculate_rfm
 from app.services.rfm_import import build_rfm_summary, normalize_rfm
 from app.services.dashboard import build_dashboard
-from app.services.eda import build_eda
+from app.services.eda import build_eda, build_rfm_eda
 
 router = APIRouter(prefix="/analyses")
-
-
-def _read_upload(file: UploadFile) -> pd.DataFrame:
-    if not file.filename or not file.filename.lower().endswith((".csv", ".xlsx")):
-        raise HTTPException(status_code=400, detail="Format file harus CSV atau XLSX")
-    content = file.file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if len(content) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File terlalu besar")
-    try:
-        return read_dataset(file.filename, content)
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail="File gagal dibaca") from exc
 
 
 def _save_analysis(db: Session, filename: str, raw_rows: int, clean_rows: int,
@@ -50,11 +37,13 @@ def _save_analysis(db: Session, filename: str, raw_rows: int, clean_rows: int,
 @router.post("", status_code=201, response_model=AnalysisCreated)
 def upload_analysis(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Upload transaksi mentah (CSV/XLSX) → cleaning → RFM → dashboard & EDA."""
-    raw = _read_upload(file)
+    raw = read_upload(file)
     try:
-        clean = clean_transactions(raw)
+        clean, cleaning = clean_transactions_with_report(raw)
         rfm = calculate_rfm(clean)
         summary = build_dashboard(clean, rfm)
+        summary["source"] = "transactions"
+        summary["cleaning"] = cleaning
         summary["eda"] = build_eda(clean, rfm)
     except (ValueError, KeyError, TypeError, UnicodeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -66,10 +55,12 @@ def upload_analysis(file: UploadFile = File(...), db: Session = Depends(get_db))
 @router.post("/import-rfm", status_code=201, response_model=AnalysisCreated)
 def import_rfm(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Impor data RFM olahan (kolom customer_id, recency, frequency, monetary) tanpa transaksi.
-    Setelah itu jalankan `POST /analyses/{id}/run` seperti biasa. EDA transaksi tidak tersedia."""
-    raw = _read_upload(file)
+    Setelah itu jalankan `POST /analyses/{id}/run` seperti biasa."""
+    raw = read_upload(file)
     try:
         rfm, report = normalize_rfm(raw)
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _save_analysis(db, file.filename, len(raw), len(rfm), build_rfm_summary(rfm, report), rfm)
+    summary = build_rfm_summary(rfm, report)
+    summary["eda"] = build_rfm_eda(rfm)
+    return _save_analysis(db, file.filename, len(raw), len(rfm), summary, rfm)
