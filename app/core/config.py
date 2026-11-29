@@ -1,9 +1,10 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://orbit:orbit_dev_password@localhost:5432/orbit"
     cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
-    max_upload_mb: int = 25
+    max_upload_mb: int = 60                        # XLSX Online Retail ±24 MB, CSV ±48 MB
 
     # Autentikasi (FR-01–FR-04, NFR-08)
     jwt_secret: str = "dev-only-ganti-di-env-dengan-string-acak-panjang"
@@ -15,6 +16,16 @@ class Settings(BaseSettings):
     first_admin_name: str = "Administrator"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg3_driver(cls, value: str) -> str:
+        """Railway/Render/Supabase memberi URL `postgres://` atau `postgresql://`; SQLAlchemy
+        akan mencari psycopg2 (tidak terpasang). Arahkan ke driver psycopg (v3)."""
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value[len(prefix):]
+        return value
 
     @property
     def allowed_origins(self) -> list[str]:
