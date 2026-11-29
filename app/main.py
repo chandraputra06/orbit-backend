@@ -7,8 +7,13 @@ from app.db.repositories.users import ensure_first_admin
 from app.db import models  # noqa: F401 -- register database tables
 from app.api.v1.router import api_router
 
+# Nilai bawaan di kode & .env.example — tidak boleh dipakai di server.
+INSECURE_JWT_SECRETS = {"dev-only-ganti-di-env-dengan-string-acak-panjang", "ganti-dengan-string-acak-minimal-32-karakter"}
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.jwt_secret in INSECURE_JWT_SECRETS and "localhost" not in settings.database_url:
+        raise RuntimeError("JWT_SECRET wajib diisi dengan string acak di server (lihat .env.example)")
     Base.metadata.create_all(bind=engine)  # Untuk starter; gunakan Alembic saat schema berkembang
     with SessionLocal() as db:
         ensure_first_admin(db)              # FIRST_ADMIN_EMAIL / FIRST_ADMIN_PASSWORD dari .env
