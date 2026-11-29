@@ -5,8 +5,9 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_user
 from app.db.database import get_db
-from app.db.models import SegmentResult
+from app.db.models import SegmentResult, User
 from app.db.repositories.analyses import require_analysis
 from app.services.export import results_frame, to_csv, to_pdf, to_xlsx
 
@@ -22,9 +23,9 @@ MEDIA_TYPES = {
 @router.get("/{analysis_id}/export", response_class=Response,
             responses={200: {"content": {m: {} for m in MEDIA_TYPES.values()}}})
 def export(analysis_id: str, format: Literal["csv", "xlsx", "pdf"] = Query("csv"),
-           db: Session = Depends(get_db)):
+           db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Unduh hasil segmentasi: `csv` / `xlsx` (per pelanggan + ringkasan) atau `pdf` (laporan ringkas)."""
-    analysis = require_analysis(analysis_id, db)
+    analysis = require_analysis(analysis_id, db, user)
     model = analysis.summary.get("fuzzy")
     if model is None:
         raise HTTPException(409, "Jalankan model fuzzy untuk analisis ini terlebih dahulu.")

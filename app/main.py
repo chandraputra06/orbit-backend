@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from app.core.config import settings
 from app.db.database import Base, SessionLocal, engine
+from app.db.migrations import ensure_analysis_owner_column
 from app.db.repositories.users import ensure_first_admin
 from app.db import models  # noqa: F401 -- register database tables
 from app.api.v1.router import api_router
@@ -16,6 +17,7 @@ async def lifespan(app: FastAPI):
     if settings.jwt_secret in INSECURE_JWT_SECRETS and "localhost" not in settings.database_url:
         raise RuntimeError("JWT_SECRET wajib diisi dengan string acak di server (lihat .env.example)")
     Base.metadata.create_all(bind=engine)  # Untuk starter; gunakan Alembic saat schema berkembang
+    ensure_analysis_owner_column(engine)
     with SessionLocal() as db:
         ensure_first_admin(db)              # FIRST_ADMIN_EMAIL / FIRST_ADMIN_PASSWORD dari .env
     yield

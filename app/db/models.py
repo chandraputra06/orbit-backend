@@ -12,6 +12,10 @@ class Analysis(Base):
     raw_rows: Mapped[int] = mapped_column(Integer)
     clean_rows: Mapped[int] = mapped_column(Integer)
     summary: Mapped[dict] = mapped_column(JSON)
+    # Legacy analyses have no recorded owner and are hidden from all accounts.
+    owner_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
 
 class CustomerRFM(Base):
     __tablename__ = "customer_rfm"

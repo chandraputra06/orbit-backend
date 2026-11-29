@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_user
 from app.db.database import get_db
-from app.db.models import Analysis, CustomerRFM, SegmentResult
+from app.db.models import CustomerRFM, SegmentResult, User
 from app.db.repositories.analyses import require_analysis
 from app.schemas.fuzzy import MembershipFunctions, PredictionInput, PredictionResult, RunOptions
 from app.services.fuzzy_mamdani import LEVELS, CUTPOINTS, explain
@@ -19,18 +20,17 @@ from app.utils.file_handler import read_upload
 router = APIRouter(prefix="/analyses")
 
 
-def fitted(analysis_id, db):
-    model = require_analysis(analysis_id, db).summary.get("fuzzy")
+def fitted(analysis_id: str, db: Session, user: User):
+    model = require_analysis(analysis_id, db, user).summary.get("fuzzy")
     if model is None:
         raise HTTPException(409, "Jalankan model fuzzy untuk analisis ini terlebih dahulu.")
     return model
 
 
 @router.post("/{analysis_id}/run")
-def run(analysis_id: str, options: RunOptions = RunOptions(), db: Session = Depends(get_db)):
-    analysis = db.scalar(select(Analysis).where(Analysis.id == analysis_id).with_for_update())
-    if analysis is None:
-        raise HTTPException(404, "Analisis tidak ditemukan")
+def run(analysis_id: str, options: RunOptions = RunOptions(), db: Session = Depends(get_db),
+        user: User = Depends(get_current_user)):
+    analysis = require_analysis(analysis_id, db, user, for_update=True)
     rows = db.execute(select(CustomerRFM.customer_id, CustomerRFM.recency, CustomerRFM.frequency,
                              CustomerRFM.monetary).where(CustomerRFM.analysis_id == analysis_id)
                       .order_by(CustomerRFM.id)).all()
@@ -57,7 +57,7 @@ def _share(values, labels):
 
 
 @router.get("/{analysis_id}/segments")
-def segments(analysis_id: str, db: Session = Depends(get_db),
+def segments(analysis_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user),
              limit: Annotated[int | None, Query(ge=1, le=5000, description="Kosong = semua")] = None,
              offset: Annotated[int, Query(ge=0)] = 0,
              segment: Annotated[str | None, Query(description="Filter segmen, mis. High Value")] = None,
@@ -65,7 +65,7 @@ def segments(analysis_id: str, db: Session = Depends(get_db),
              search: Annotated[str | None, Query(description="Cari sebagian customer_id")] = None,
              sort: Annotated[str, Query(description="Kolom urut; awali '-' untuk menurun. "
                                                     "Pilihan: " + ", ".join(SORT_KEYS))] = "customer_id"):
-    model = require_analysis(analysis_id, db).summary.get("fuzzy")
+    model = require_analysis(analysis_id, db, user).summary.get("fuzzy")
     if model is None:
         return {"status": "not_run", "message": "Analisis fuzzy belum dijalankan.", "items": []}
     key = sort.removeprefix("-")
@@ -89,8 +89,9 @@ def segments(analysis_id: str, db: Session = Depends(get_db),
 
 
 @router.get("/{analysis_id}/membership-functions", response_model=MembershipFunctions)
-def membership_functions(analysis_id: str, db: Session = Depends(get_db)):
-    model = fitted(analysis_id, db)
+def membership_functions(analysis_id: str, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    model = fitted(analysis_id, db, user)
     curves = {}
     for feature, peaks in model["membership_functions"].items():
         knots = np.unique(peaks)
@@ -103,18 +104,19 @@ def membership_functions(analysis_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{analysis_id}/rules")
-def rules(analysis_id: str, db: Session = Depends(get_db)):
-    return {"items": fitted(analysis_id, db)["rules"]}
+def rules(analysis_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return {"items": fitted(analysis_id, db, user)["rules"]}
 
 
 @router.get("/{analysis_id}/evaluation")
-def evaluation(analysis_id: str, db: Session = Depends(get_db)):
-    return fitted(analysis_id, db)["metrics"]
+def evaluation(analysis_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return fitted(analysis_id, db, user)["metrics"]
 
 
 @router.post("/{analysis_id}/predict", response_model=PredictionResult)
-def predict(analysis_id: str, data: PredictionInput, db: Session = Depends(get_db)):
-    model = fitted(analysis_id, db)
+def predict(analysis_id: str, data: PredictionInput, db: Session = Depends(get_db),
+            user: User = Depends(get_current_user)):
+    model = fitted(analysis_id, db, user)
     values = np.array([[data.recency, data.frequency, data.monetary]], dtype=float)
     items, _, _ = apply_model(values, model)
     return {**items[0], "explanation": explain(items[0], model)}
@@ -124,9 +126,10 @@ MAX_BATCH_ROWS = 10_000
 
 
 @router.post("/{analysis_id}/predict-batch")
-def predict_batch(analysis_id: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+def predict_batch(analysis_id: str, file: UploadFile = File(...), db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
     """Prediksi banyak pelanggan sekaligus dari CSV/XLSX berkolom customer_id, recency, frequency, monetary."""
-    model = fitted(analysis_id, db)
+    model = fitted(analysis_id, db, user)
     raw = read_upload(file)
     try:
         rfm, report = normalize_rfm(raw)
