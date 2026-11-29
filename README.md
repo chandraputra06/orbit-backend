@@ -38,6 +38,6 @@
    URL `postgresql://` dari Railway otomatis diubah ke driver `psycopg` oleh `app/core/config.py`.
 4. **Settings → Deploy → Custom Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 5. **Settings → Deploy → Healthcheck Path**: `/health`
-6. **Settings → Networking → Generate Domain**, lalu isi `VITE_API_BASE=https://<domain>/api/v1` di frontend.
+6. **Settings → Networking → Generate Domain**, lalu isi `VITE_API_BASE=https://<domain-railway>/api/v1` di frontend.
 
 Backend menolak start bila `JWT_SECRET` masih bawaan dan database bukan `localhost`.
