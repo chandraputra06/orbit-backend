@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.api.v1.endpoints import fuzzy, customers, insights, upload
 from app.schemas.fuzzy import PredictionInput, RunOptions, FCMOptions
 from app.db.database import Base
+from app.db.models import User
+from app.db.repositories.users import create_user
 from app.services.fuzzy_mamdani import infer, RULES, LEVELS, centroid
 from app.services.membership import derive_mf, degrees
 
@@ -42,18 +44,21 @@ def test_upload_run_read_predict_and_retry():
     csv = "CustomerID,InvoiceNo,InvoiceDate,Quantity,UnitPrice\n" + "\n".join(
         f"{i},{i}-{j},2025-01-{i:02},1,{i*10}" for i in range(1, 9) for j in range(i))
     with Session(engine) as db:
+        owner = create_user(db, "owner@orbit.id", "Analyst", "analis12345")
+        owner_id = owner.id
         file = UploadFile(filename="retail.csv", file=BytesIO(csv.encode()))
-        analysis_id = upload.upload_analysis(file, db).analysis_id
-        assert fuzzy.segments(analysis_id, db)["status"] == "not_run"
-        fuzzy.run(analysis_id, RunOptions(), db)
+        analysis_id = upload.upload_analysis(file, db, owner).analysis_id
+        assert fuzzy.segments(analysis_id, db, owner)["status"] == "not_run"
+        fuzzy.run(analysis_id, RunOptions(), db, owner)
     with Session(engine) as db:
-        results = fuzzy.segments(analysis_id, db)
+        owner = db.get(User, owner_id)
+        results = fuzzy.segments(analysis_id, db, owner)
         assert len(results["items"]) == 8
-        detail = customers.customer_detail(analysis_id, "3", db)
+        detail = customers.customer_detail(analysis_id, "3", db, owner)
         assert {k: v for k, v in detail.items() if k != "explanation"} in results["items"]
         assert np.isclose(sum(detail["membership"]), 1)
         values = PredictionInput(**detail)
-        prediction = fuzzy.predict(analysis_id, values, db)
+        prediction = fuzzy.predict(analysis_id, values, db, owner)
         np.testing.assert_allclose(prediction["membership"], detail["membership"])
         assert prediction["loyalty_score"] == detail["loyalty_score"]
         assert prediction["explanation"] == detail["explanation"]
@@ -64,14 +69,14 @@ def test_upload_run_read_predict_and_retry():
         for rule in active:
             assert rule["activation"] == min(mu[rule[key]] for key, mu in explanation["input_memberships"].items())
         assert sum(explanation["cluster_memberships"].values()) == pytest.approx(1)
-        assert fuzzy.evaluation(analysis_id, db)["rule_coverage"] == 1
-        assert len(fuzzy.rules(analysis_id, db)["items"]) == 27
-        mf = fuzzy.membership_functions(analysis_id, db)
+        assert fuzzy.evaluation(analysis_id, db, owner)["rule_coverage"] == 1
+        assert len(fuzzy.rules(analysis_id, db, owner)["items"]) == 27
+        mf = fuzzy.membership_functions(analysis_id, db, owner)
         assert mf["peaks"] == derive_mf(mf["mf_centers"])
-        assert sum(row["customers"] for row in insights.insights(analysis_id, db)["items"]) == 8
+        assert sum(row["customers"] for row in insights.insights(analysis_id, db, owner)["items"]) == 8
         with pytest.raises(HTTPException) as error:
-            fuzzy.run(analysis_id, RunOptions(fcm=FCMOptions(c=8)), db)
+            fuzzy.run(analysis_id, RunOptions(fcm=FCMOptions(c=8)), db, owner)
         assert error.value.status_code == 422
-        assert fuzzy.segments(analysis_id, db) == results
-        fuzzy.run(analysis_id, RunOptions(), db)
-        assert fuzzy.segments(analysis_id, db) == results
+        assert fuzzy.segments(analysis_id, db, owner) == results
+        fuzzy.run(analysis_id, RunOptions(), db, owner)
+        assert fuzzy.segments(analysis_id, db, owner) == results
